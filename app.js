@@ -99,17 +99,14 @@ function sembunyikanError() {
   document.getElementById("banner-error").classList.add("hidden");
 }
 
-var ICON_MATA_BUKA = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
-var ICON_MATA_TUTUP = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
-
 function togglePin(id, btn) {
   var input = document.getElementById(id);
   if (input.type === "password") {
     input.type = "text";
-    btn.innerHTML = ICON_MATA_BUKA;
+    btn.innerText = "🙈";
   } else {
     input.type = "password";
-    btn.innerHTML = ICON_MATA_TUTUP;
+    btn.innerText = "👁";
   }
 }
 
@@ -401,80 +398,142 @@ function hitungTotal() {
 // ---------- Kompres foto sebelum upload (cepat + tetap jelas + tahan di HP) ----------
 function kompresFoto(file, maxSisi, kualitas) {
   return new Promise(function (resolve, reject) {
-    if (!file || !file.type || file.type.indexOf("image/") !== 0) {
-      reject(new Error("File yang dipilih bukan gambar. Pilih foto dari galeri."));
+    if (!file) {
+      reject(new Error("Foto belum dipilih. Silakan pilih bukti pembayaran."));
+      return;
+    }
+    if (file.size <= 0) {
+      reject(new Error("File foto kosong atau rusak. Pilih foto lain."));
       return;
     }
     if (file.size > 15 * 1024 * 1024) {
-      reject(new Error("Ukuran foto terlalu besar (maks. 15 MB). Coba ambil ulang atau pilih yang lebih kecil."));
+      reject(new Error("Ukuran foto terlalu besar (maks. 15 MB). Pilih foto yang lebih kecil."));
       return;
     }
 
     var selesai = false;
-    var timeout = setTimeout(function () {
+    var timer = setTimeout(function () {
       if (!selesai) {
         selesai = true;
-        reject(new Error("Waktu memproses foto habis. Coba pilih foto yang lebih kecil."));
+        reject(new Error("Waktu membaca foto habis. Coba pilih foto JPG/PNG atau ambil ulang dari kamera."));
       }
-    }, 15000);
+    }, 25000);
 
-    function prosesGambar(img) {
+    function gagal(pesan) {
+      if (selesai) return;
+      selesai = true;
+      clearTimeout(timer);
+      reject(new Error(pesan));
+    }
+
+    function berhasil(blob) {
+      if (selesai) return;
       try {
-        var w = img.width || 1;
-        var h = img.height || 1;
+        if (!blob || blob.size < 100 || blob.type !== "image/jpeg") {
+          gagal("Hasil pemeriksaan foto tidak valid. Coba pilih foto JPG atau PNG lain.");
+          return;
+        }
+        var readerHasil = new FileReader();
+        readerHasil.onerror = function () { gagal("Foto sudah diproses, tetapi gagal disiapkan untuk dikirim. Coba ulangi."); };
+        readerHasil.onload = function () {
+          var hasil = String(readerHasil.result || "");
+          var koma = hasil.indexOf(",");
+          if (koma < 0 || hasil.indexOf("data:image/jpeg;base64,") !== 0) {
+            gagal("Format hasil foto tidak valid. Silakan pilih foto lain.");
+            return;
+          }
+          var base64 = hasil.substring(koma + 1);
+          if (!base64 || base64.length < 100) {
+            gagal("Foto hasil kompresi kosong. Coba pilih foto lain.");
+            return;
+          }
+          selesai = true;
+          clearTimeout(timer);
+          resolve({ bytes: base64, type: "image/jpeg" });
+        };
+        readerHasil.readAsDataURL(blob);
+      } catch (err) {
+        gagal("Gagal menyiapkan foto: " + (err.message || "kesalahan tidak dikenal"));
+      }
+    }
+
+    function gambarKeJpeg(img) {
+      try {
+        var w = img.naturalWidth || img.width;
+        var h = img.naturalHeight || img.height;
+        if (!w || !h) throw new Error("Dimensi foto tidak terbaca.");
+        // Batasi dimensi sumber agar kanvas tidak terlalu besar di HP Android.
         var skala = Math.min(1, maxSisi / Math.max(w, h));
         var canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.round(w * skala));
         canvas.height = Math.max(1, Math.round(h * skala));
         var ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Browser tidak dapat memproses foto.");
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        var dataUrl = canvas.toDataURL("image/jpeg", kualitas);
-        if (!dataUrl || dataUrl.length < 100) throw new Error("Gagal mengompres foto.");
-        selesai = true;
-        clearTimeout(timeout);
-        resolve({ bytes: dataUrl.split(",")[1], type: "image/jpeg" });
+        if (canvas.toBlob) {
+          canvas.toBlob(function (blob) {
+            if (!blob) { gagal("Browser gagal mengubah foto menjadi JPG. Coba foto lain."); return; }
+            berhasil(blob);
+          }, "image/jpeg", kualitas);
+        } else {
+          var dataUrl = canvas.toDataURL("image/jpeg", kualitas);
+          var bagian = dataUrl.split(",");
+          var biner = atob(bagian[1]);
+          var arr = new Uint8Array(biner.length);
+          for (var i = 0; i < biner.length; i++) arr[i] = biner.charCodeAt(i);
+          berhasil(new Blob([arr], { type: "image/jpeg" }));
+        }
       } catch (err) {
-        selesai = true;
-        clearTimeout(timeout);
-        reject(new Error("Gagal memproses foto: " + (err.message || "unknown")));
+        gagal("Gagal memproses foto: " + (err.message || "kesalahan tidak dikenal"));
       }
     }
 
-    // Cara utama (lebih cepat & stabil di HP)
-    try {
-      var url = URL.createObjectURL(file);
-      var img = new Image();
-      img.onload = function () {
-        URL.revokeObjectURL(url);
-        prosesGambar(img);
-      };
-      img.onerror = function () {
-        URL.revokeObjectURL(url);
-        bacaDenganFileReader();
-      };
-      img.src = url;
-    } catch (e) {
-      bacaDenganFileReader();
+    function bacaDenganFileReader() {
+      try {
+        var reader = new FileReader();
+        reader.onerror = function () { gagal("HP/browser gagal membaca file foto. Coba pilih foto lain dari galeri atau ambil ulang."); };
+        reader.onload = function (e) {
+          var img = new Image();
+          img.onload = function () { gambarKeJpeg(img); };
+          img.onerror = function () { gagal("Foto tidak dapat dibuka browser. Jika formatnya HEIC/HEIF, ubah ke JPG atau ambil ulang dengan format JPG."); };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      } catch (err) {
+        gagal("Gagal membaca foto di HP: " + (err.message || "kesalahan tidak dikenal"));
+      }
     }
 
-    function bacaDenganFileReader() {
-      var reader = new FileReader();
-      reader.onerror = function () {
-        selesai = true;
-        clearTimeout(timeout);
-        reject(new Error("Gagal membaca file foto. Coba pilih foto lain atau ambil ulang dari kamera."));
-      };
-      reader.onload = function (e) {
-        var img2 = new Image();
-        img2.onload = function () { prosesGambar(img2); };
-        img2.onerror = function () {
-          selesai = true;
-          clearTimeout(timeout);
-          reject(new Error("File bukan gambar yang valid. Coba format JPG/PNG."));
+    // Jalur utama: createImageBitmap, lalu fallback ke URL objek dan FileReader.
+    if (typeof createImageBitmap === "function") {
+      createImageBitmap(file).then(function (bitmap) {
+        gambarKeJpeg(bitmap);
+        if (bitmap.close) bitmap.close();
+      }).catch(function () {
+        cobaObjectUrl();
+      });
+    } else {
+      cobaObjectUrl();
+    }
+
+    function cobaObjectUrl() {
+      var url = null;
+      try {
+        url = URL.createObjectURL(file);
+        var img = new Image();
+        img.onload = function () {
+          if (url) URL.revokeObjectURL(url);
+          gambarKeJpeg(img);
         };
-        img2.src = e.target.result;
-      };
-      reader.readAsDataURL(file);
+        img.onerror = function () {
+          if (url) URL.revokeObjectURL(url);
+          bacaDenganFileReader();
+        };
+        img.src = url;
+      } catch (err) {
+        if (url) URL.revokeObjectURL(url);
+        bacaDenganFileReader();
+      }
     }
   });
 }
@@ -845,4 +904,3 @@ function logout() {
   document.getElementById("login-pin").value = "";
   pindahKe("login");
 }
-
