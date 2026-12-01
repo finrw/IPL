@@ -122,6 +122,10 @@
 .tab.active { background: #2563eb; border-color: #2563eb; color: #fff; }
 
 .btn-secondary { background: #e2e8f0; color: #1f2937; }
+.bukti-tombol-row { display: flex; gap: 8px; }
+.bukti-tombol-row .btn { flex: 1; margin: 0; font-size: 13px; padding: 10px 6px; }
+.bukti-status { margin: 8px 0 0; font-size: 13px; color: #16a34a; font-weight: 600; }
+.bukti-status.gagal { color: #dc2626; }
 .btn-sm { display: inline-block; width: auto; padding: 6px 12px; font-size: 13px; margin: 0; }
 .link-kecil { text-align: center; font-size: 12px; margin-top: 4px; }
 

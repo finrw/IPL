@@ -2,8 +2,21 @@
 // GANTI dengan URL Web App Apps Script Anda (yang berakhiran /exec)
 var API_URL = "https://script.google.com/macros/s/AKfycbzEHUQ3sluP1X4I9eE6XBblGYBXsiwGRz_dDSX7Z0X9xRFughP9LD3Qyf_r_ynaNWNq/exec";
 
-// Nomor WhatsApp bendahara (format bebas: 0812... atau 62812...) - WAJIB DIGANTI
-var WA_BENDAHARA = "085890056992";
+// Nomor WhatsApp bendahara TIDAK lagi ditulis di sini - diambil dari Script Properties lewat
+// action "infoKontak" (lihat pastikanNomorWaBendahara_), supaya tidak gampang dikais bot/scraper.
+var waBendaharaAktif = "";
+
+// Ambil nomor WA bendahara dari server (sekali saja, lalu disimpan di memori selama halaman dibuka)
+function pastikanNomorWaBendahara_() {
+  if (waBendaharaAktif) return Promise.resolve(waBendaharaAktif);
+  return callApi("infoKontak", {}).then(function (respon) {
+    if (respon.status === "Berhasil" && respon.wa) {
+      waBendaharaAktif = respon.wa;
+      return waBendaharaAktif;
+    }
+    throw new Error("Nomor WhatsApp pengurus belum diatur di server (Script Properties).");
+  });
+}
 
 var BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
              "Agustus", "September", "Oktober", "November", "Desember"];
@@ -48,6 +61,19 @@ function callApi(action, payload) {
     });
 }
 
+// ---------- Cloudflare Turnstile (anti-bot) ----------
+function tokenTurnstile_(widgetId) {
+  try {
+    if (typeof turnstile !== "undefined") return turnstile.getResponse(widgetId) || "";
+  } catch (e) {}
+  return "";
+}
+function resetTurnstile_(widgetId) {
+  try {
+    if (typeof turnstile !== "undefined") turnstile.reset(widgetId);
+  } catch (e) {}
+}
+
 // ---------- Utilitas ----------
 function esc(s) {
   return String(s == null ? "" : s)
@@ -87,6 +113,8 @@ window.addEventListener("DOMContentLoaded", function () {
   if (API_URL.indexOf("GANTI_DENGAN") !== -1) {
     tampilkanError("⚠️ API_URL di app.js belum diisi dengan URL Web App Apps Script (/exec).");
   }
+
+  pastikanNomorWaBendahara_().catch(function () {}); // ambil lebih awal, diam-diam (gagal pun tidak masalah di sini)
 });
 
 function tampilkanError(pesan) {
@@ -167,11 +195,17 @@ function daftar() {
     return;
   }
 
+  var tsToken = tokenTurnstile_("ts-signup");
+  if (!tsToken) {
+    alert("Mohon tunggu verifikasi keamanan (centang di atas tombol) selesai dulu, lalu coba lagi.");
+    return;
+  }
+
   var btn = document.getElementById("btn-daftar");
   btn.disabled = true;
   btn.innerText = "Menyimpan...";
 
-  callApi("daftarAkun", { data: data })
+  callApi("daftarAkun", { data: data, turnstileToken: tsToken })
     .then(function (respon) {
       if (respon.status === "Berhasil") {
         ["reg-nama", "reg-hp", "reg-email", "reg-pin"].forEach(function (id) {
@@ -192,6 +226,7 @@ function daftar() {
     .finally(function () {
       btn.disabled = false;
       btn.innerText = "Daftar Akun";
+      resetTurnstile_("ts-signup");
     });
 }
 
@@ -205,11 +240,17 @@ function login() {
     return;
   }
 
+  var tsToken = tokenTurnstile_("ts-login");
+  if (!tsToken) {
+    alert("Mohon tunggu verifikasi keamanan (centang di atas tombol) selesai dulu, lalu coba lagi.");
+    return;
+  }
+
   var btn = document.getElementById("btn-login");
   btn.disabled = true;
   btn.innerText = "Memeriksa...";
 
-  callApi("prosesLogin", { nama: nama, pin: pin })
+  callApi("prosesLogin", { nama: nama, pin: pin, turnstileToken: tsToken })
     .then(function (respon) {
       if (respon.status === "Berhasil") {
         namaWargaAktif = respon.nama;
@@ -233,6 +274,7 @@ function login() {
     .finally(function () {
       btn.disabled = false;
       btn.innerText = "Masuk";
+      resetTurnstile_("ts-login");
     });
 }
 
@@ -256,11 +298,17 @@ function resetPinToken() {
     return;
   }
 
+  var tsToken = tokenTurnstile_("ts-lupapin");
+  if (!tsToken) {
+    alert("Mohon tunggu verifikasi keamanan (centang di atas tombol) selesai dulu, lalu coba lagi.");
+    return;
+  }
+
   var btn = document.getElementById("btn-lupapin");
   btn.disabled = true;
   btn.innerText = "Memeriksa...";
 
-  callApi("resetPin", { nama: nama, token: token, pinBaru: pin1 })
+  callApi("resetPin", { nama: nama, token: token, pinBaru: pin1, turnstileToken: tsToken })
     .then(function (respon) {
       if (respon.status === "Berhasil") {
         ["lp-nama", "lp-token", "lp-pin", "lp-pin2"].forEach(function (id) {
@@ -280,19 +328,18 @@ function resetPinToken() {
     .finally(function () {
       btn.disabled = false;
       btn.innerText = "Buat PIN Baru";
+      resetTurnstile_("ts-lupapin");
     });
 }
 
 function waMintaResetPengurus() {
-  if (WA_BENDAHARA.indexOf("GANTI") !== -1) {
-    alert("Nomor WhatsApp pengurus belum diatur di app.js.");
-    return;
-  }
   var nama = document.getElementById("lp-nama").value.trim();
-  bukaWa(nomorWa(WA_BENDAHARA),
-    "Assalamualaikum, saya lupa PIN dan token aplikasi IPL Warga, mohon dibantu reset.\n" +
-    "Nama: " + (nama || "(isi nama)") + "\n" +
-    "Rumah: (isi blok/nomor, contoh C6/13)");
+  pastikanNomorWaBendahara_().then(function (wa) {
+    bukaWa(nomorWa(wa),
+      "Assalamualaikum, saya lupa PIN dan token aplikasi IPL Warga, mohon dibantu reset.\n" +
+      "Nama: " + (nama || "(isi nama)") + "\n" +
+      "Rumah: (isi blok/nomor, contoh C6/13)");
+  }).catch(function (err) { alert(err.message); });
 }
 
 // ---------- Halaman Token Pemulihan ----------
@@ -554,10 +601,56 @@ function kompresFotoDenganRetry(file, maxSisi, kualitas) {
   });
 }
 
+// ---------- Pilih foto (kamera langsung / galeri) ----------
+var fotoTerpilih = null;
+
+function fotoDipilih(inputEl) {
+  var statusEl = document.getElementById("bukti-status");
+  if (inputEl.files.length === 0) return;
+
+  fotoTerpilih = inputEl.files[0];
+  // Kosongkan input yang lain supaya tidak ada dua pilihan foto yang membingungkan
+  var idLain = inputEl.id === "form-bukti-kamera" ? "form-bukti-galeri" : "form-bukti-kamera";
+  document.getElementById(idLain).value = "";
+
+  statusEl.classList.remove("gagal");
+  statusEl.innerText = "✅ Foto dipilih: " + fotoTerpilih.name + " (" + Math.round(fotoTerpilih.size / 1024) + " KB)";
+}
+
+// Cek "tanda tangan" byte awal file untuk memastikan ini benar-benar file foto
+// yang utuh, sebelum dicoba diproses (jauh lebih cepat & pesan error lebih jelas
+// daripada menunggu proses kompresi gagal dulu).
+function cekTandaFileFoto_(file) {
+  return new Promise(function (resolve) {
+    var reader = new FileReader();
+    reader.onload = function (e) {
+      var b = new Uint8Array(e.target.result);
+      function cocok(sig, offset) {
+        offset = offset || 0;
+        for (var i = 0; i < sig.length; i++) { if (b[offset + i] !== sig[i]) return false; }
+        return true;
+      }
+      if (cocok([0xFF, 0xD8, 0xFF])) { resolve({ valid: true, jenis: "jpeg" }); return; }
+      if (cocok([0x89, 0x50, 0x4E, 0x47])) { resolve({ valid: true, jenis: "png" }); return; }
+      if (cocok([0x47, 0x49, 0x46, 0x38])) { resolve({ valid: true, jenis: "gif" }); return; }
+      if (cocok([0x52, 0x49, 0x46, 0x46]) && cocok([0x57, 0x45, 0x42, 0x50], 8)) { resolve({ valid: true, jenis: "webp" }); return; }
+      if (cocok([0x66, 0x74, 0x79, 0x70], 4)) {
+        var brand = String.fromCharCode(b[8] || 0, b[9] || 0, b[10] || 0, b[11] || 0);
+        if (["heic", "heix", "heif", "hevc", "mif1", "msf1"].indexOf(brand) !== -1) {
+          resolve({ valid: false, jenis: "heic" }); return;
+        }
+      }
+      resolve({ valid: false, jenis: "tidak-dikenal" });
+    };
+    reader.onerror = function () { resolve({ valid: false, jenis: "gagal-baca" }); };
+    reader.readAsArrayBuffer(file.slice(0, 16));
+  });
+}
+
 // ---------- Kirim iuran ----------
 function kirimIuran() {
-  var fileInput = document.getElementById("form-bukti");
   var btn = document.getElementById("btn-kirim");
+  var statusEl = document.getElementById("bukti-status");
 
   var dataIuran = {
     nama: namaWargaAktif,
@@ -576,7 +669,7 @@ function kirimIuran() {
     alert("Pilih minimal satu iuran yang dibayar!");
     return;
   }
-  if (fileInput.files.length === 0) {
+  if (!fotoTerpilih) {
     alert("Wajib mengunggah bukti foto transfer!");
     return;
   }
@@ -594,15 +687,32 @@ function kirimIuran() {
   btn.disabled = true;
   btn.innerText = "Mengirim...";
 
-  // 1100px + kualitas 0.72 → file lebih kecil (upload lebih cepat) tapi tetap jelas terbaca
-  // Otomatis coba ulang sekali kalau baca file gagal di percobaan pertama (sering hanya glitch sesaat)
-  kompresFotoDenganRetry(fileInput.files[0], 1100, 0.72)
+  var fotoUntukDikirim = fotoTerpilih;
+
+  cekTandaFileFoto_(fotoUntukDikirim).then(function (cek) {
+    if (!cek.valid) {
+      btn.disabled = false;
+      btn.innerText = "Kirim Pembayaran";
+      if (cek.jenis === "heic") {
+        alert("Foto ini berformat HEIC/HEIF (umum di beberapa HP). Browser belum bisa memprosesnya.\n\nSolusi: ubah pengaturan kamera HP ke format JPEG, atau pilih foto lain, lalu coba lagi.");
+      } else {
+        alert("File foto ini sepertinya belum tersimpan penuh di HP (misalnya foto dari Google Photos yang belum selesai diunduh), atau bukan file foto yang valid.\n\nCoba pilih foto lain dari galeri, atau pakai tombol 'Ambil Foto Langsung'.");
+      }
+      return;
+    }
+
+    // 1100px + kualitas 0.72 → file lebih kecil (upload lebih cepat) tapi tetap jelas terbaca
+    // Otomatis coba ulang sekali kalau baca file gagal di percobaan pertama (sering hanya glitch sesaat)
+    kompresFotoDenganRetry(fotoUntukDikirim, 1100, 0.72)
     .then(function (fileData) {
       return callApi("simpanIuran", { data: dataIuran, fileData: fileData });
     })
     .then(function (respon) {
       if (respon.status === "Berhasil") {
-        fileInput.value = "";
+        fotoTerpilih = null;
+        document.getElementById("form-bukti-kamera").value = "";
+        document.getElementById("form-bukti-galeri").value = "";
+        statusEl.innerText = "";
         var item = {
           id: respon.id, tanggal: respon.tanggal, nama: respon.nama, rumah: respon.rumah,
           bulan: respon.bulan, tahun: respon.tahun, total: respon.total, bukti: respon.bukti
@@ -620,6 +730,7 @@ function kirimIuran() {
       btn.disabled = false;
       btn.innerText = "Kirim Pembayaran";
     });
+  }); // tutup cekTandaFileFoto_().then()
 }
 
 // ---------- Riwayat ----------
@@ -724,12 +835,10 @@ function teksKuitansi(r) {
 
 function kirimWaBendahara() {
   if (!kuitansiAktif) return;
-  if (WA_BENDAHARA.indexOf("GANTI") !== -1) {
-    alert("Nomor WhatsApp bendahara belum diatur di app.js.");
-    return;
-  }
-  bukaWa(nomorWa(WA_BENDAHARA),
-    "Assalamualaikum, saya mengonfirmasi pembayaran IPL.\n\n" + teksKuitansi(kuitansiAktif));
+  pastikanNomorWaBendahara_().then(function (wa) {
+    bukaWa(nomorWa(wa),
+      "Assalamualaikum, saya mengonfirmasi pembayaran IPL.\n\n" + teksKuitansi(kuitansiAktif));
+  }).catch(function (err) { alert(err.message); });
 }
 
 function kirimWaSaya() {
