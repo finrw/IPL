@@ -62,15 +62,30 @@ function callApi(action, payload) {
 }
 
 // ---------- Cloudflare Turnstile (anti-bot) ----------
-function tokenTurnstile_(widgetId) {
+var TURNSTILE_SITEKEY = "0x4AAAAAAFnxjNX-qad3QCXF";
+var tsWidgetId_ = {}; // map id-div ("ts-login", dst) -> widgetId asli dari turnstile.render()
+
+// Dipanggil otomatis oleh script Turnstile setelah library-nya siap (lihat ?onload= di index.html)
+window.onloadTurnstileCallback = function () {
+  ["ts-login", "ts-signup", "ts-lupapin"].forEach(function (idDiv) {
+    var el = document.getElementById(idDiv);
+    if (el && typeof turnstile !== "undefined") {
+      tsWidgetId_[idDiv] = turnstile.render("#" + idDiv, { sitekey: TURNSTILE_SITEKEY });
+    }
+  });
+};
+
+function tokenTurnstile_(idDiv) {
   try {
-    if (typeof turnstile !== "undefined") return turnstile.getResponse(widgetId) || "";
+    var wid = tsWidgetId_[idDiv];
+    if (typeof turnstile !== "undefined" && wid) return turnstile.getResponse(wid) || "";
   } catch (e) {}
   return "";
 }
-function resetTurnstile_(widgetId) {
+function resetTurnstile_(idDiv) {
   try {
-    if (typeof turnstile !== "undefined") turnstile.reset(widgetId);
+    var wid = tsWidgetId_[idDiv];
+    if (typeof turnstile !== "undefined" && wid) turnstile.reset(wid);
   } catch (e) {}
 }
 
